@@ -1,0 +1,69 @@
+name: ue03-demo-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Candidate revision identifier (letters, digits, ., _, -; max 64 chars)"
+        required: true
+        default: synthetic-demo-v1
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ue03-demo-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout synthetic demo
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (verified upstream tag 2026-12-18)
+        with:
+          persist-credentials: false
+      - name: Run tests (system Python, no package installs)
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m unittest discover -s app -p "test_*.py" -v
+      - name: Create synthetic build artifact
+        env:
+          UE03_REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import sys
+
+          sys.path.insert(0, "app")
+          from greet import greet
+
+          revision = os.environ.get("UE03_REVISION", "")
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", revision):
+              raise SystemExit("invalid UE03_REVISION input")
+
+          payload = {"revision": revision, "greeting": greet("UE-03")}
+          pathlib.Path("dist/result.json").write_text(json.dumps(payload, sort_keys=True))
+          pathlib.Path("dist/BUILD_INFO.txt").write_text("synthetic-ue03-demo\n")
+          PY
+          tar -czf dist/ue03-demo-artifact.tar.gz -C dist result.json BUILD_INFO.txt
+          sha256sum dist/ue03-demo-artifact.tar.gz > dist/SHA256SUMS
+          cat dist/SHA256SUMS
+      - name: Upload build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 (verified upstream tag 2026-12-18)
+        with:
+          name: ue03-demo-dist
+          path: |
+            dist/ue03-demo-artifact.tar.gz
+            dist/SHA256SUMS
+            dist/result.json
+          retention-days: 1
+          if-no-files-found: error
